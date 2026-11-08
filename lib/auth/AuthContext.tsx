@@ -43,11 +43,23 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     let mounted = true;
+    const fallbackTimeout = setTimeout(() => {
+      if (mounted && loading) {
+        console.warn("[AuthContext] Initial session check timed out, unblocking UI");
+        setUser(null);
+        setLoading(false);
+        if (!isLoginPage) {
+          router.push("/login");
+        }
+      }
+    }, 8000);
+
     const check = async () => {
       try {
         const session = await requireAdminSession();
         if (mounted) setUser(session.user);
-      } catch {
+      } catch (err) {
+        console.warn("[AuthContext] Session check resolved as unauthenticated:", err);
         if (mounted) {
           setUser(null);
           if (!isLoginPage) {
@@ -56,11 +68,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         }
       } finally {
         if (mounted) setLoading(false);
+        clearTimeout(fallbackTimeout);
       }
     };
     check();
     return () => {
       mounted = false;
+      clearTimeout(fallbackTimeout);
     };
   }, [isLoginPage, router]);
 

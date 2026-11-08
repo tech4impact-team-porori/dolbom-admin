@@ -16,29 +16,38 @@ export async function requireAdminSession(
   fetcher: typeof fetch = fetch,
 ): Promise<SessionResponse> {
   const url = `${getApiBaseUrl()}/auth/me`;
-  const res = await fetcher(url, createRequestOptions({ method: "GET" }));
-
-  let data: unknown = null;
+  console.log("[Auth] Checking admin session at:", url);
   try {
-    data = await res.json();
-  } catch {
-    // Ignore JSON parse error
-  }
+    const res = await fetcher(url, createRequestOptions({ method: "GET", timeoutMs: 15000 }));
 
-  if (!res.ok) {
-    throw await parseApiError(data, res.status);
-  }
+    let data: unknown = null;
+    try {
+      data = await res.json();
+    } catch {
+      // Ignore JSON parse error
+    }
 
-  const sessionData = data as SessionResponse | null;
-  if (!sessionData?.user || sessionData.user.role !== "ADMIN") {
-    throw new ApiError(
-      403,
-      "FORBIDDEN",
-      "관리자 권한이 필요합니다. 관리자 계정으로 로그인해 주세요.",
-    );
-  }
+    if (!res.ok) {
+      console.warn("[Auth] requireAdminSession non-ok status:", res.status, data);
+      throw await parseApiError(data, res.status);
+    }
 
-  return sessionData;
+    const sessionData = data as SessionResponse | null;
+    if (!sessionData?.user || sessionData.user.role !== "ADMIN") {
+      console.warn("[Auth] requireAdminSession user not ADMIN:", sessionData?.user?.role);
+      throw new ApiError(
+        403,
+        "FORBIDDEN",
+        "관리자 권한이 필요합니다. 관리자 계정으로 로그인해 주세요.",
+      );
+    }
+
+    console.log("[Auth] Admin session verified for:", sessionData.user.email);
+    return sessionData;
+  } catch (err) {
+    console.warn("[Auth] requireAdminSession error:", err);
+    throw err;
+  }
 }
 
 export async function loginAdmin(
@@ -47,41 +56,51 @@ export async function loginAdmin(
   fetcher: typeof fetch = fetch,
 ): Promise<AdminUser> {
   const url = `${getApiBaseUrl()}/auth/login`;
-  const res = await fetcher(
-    url,
-    createRequestOptions({
-      method: "POST",
-      body: JSON.stringify({ email, password }),
-    }),
-  );
-
-  let data: unknown = null;
+  console.log("[Auth] Logging in admin at:", url, "for email:", email);
   try {
-    data = await res.json();
-  } catch {
-    // Ignore JSON parse error
-  }
-
-  if (!res.ok) {
-    throw await parseApiError(data, res.status);
-  }
-
-  const sessionData = data as SessionResponse | null;
-  if (!sessionData?.user || sessionData.user.role !== "ADMIN") {
-    // Immediately log out if non-admin
-    try {
-      await fetcher(`${getApiBaseUrl()}/auth/logout`, createRequestOptions({ method: "POST" }));
-    } catch {
-      // Ignore logout error
-    }
-    throw new ApiError(
-      403,
-      "FORBIDDEN",
-      "관리자 권한이 필요합니다. 관리자 계정으로 로그인해 주세요.",
+    const res = await fetcher(
+      url,
+      createRequestOptions({
+        method: "POST",
+        body: JSON.stringify({ email, password }),
+        timeoutMs: 45000,
+      }),
     );
-  }
 
-  return sessionData.user;
+    let data: unknown = null;
+    try {
+      data = await res.json();
+    } catch {
+      // Ignore JSON parse error
+    }
+
+    if (!res.ok) {
+      console.error("[Auth] loginAdmin response not ok:", res.status, data);
+      throw await parseApiError(data, res.status);
+    }
+
+    const sessionData = data as SessionResponse | null;
+    if (!sessionData?.user || sessionData.user.role !== "ADMIN") {
+      console.warn("[Auth] loginAdmin user is not ADMIN:", sessionData?.user?.role);
+      // Immediately log out if non-admin
+      try {
+        await fetcher(`${getApiBaseUrl()}/auth/logout`, createRequestOptions({ method: "POST" }));
+      } catch {
+        // Ignore logout error
+      }
+      throw new ApiError(
+        403,
+        "FORBIDDEN",
+        "관리자 권한이 필요합니다. 관리자 계정으로 로그인해 주세요.",
+      );
+    }
+
+    console.log("[Auth] Login successful for:", sessionData.user.email);
+    return sessionData.user;
+  } catch (err) {
+    console.error("[Auth] loginAdmin caught error:", err);
+    throw err;
+  }
 }
 
 export async function logoutAdmin(fetcher: typeof fetch = fetch): Promise<void> {

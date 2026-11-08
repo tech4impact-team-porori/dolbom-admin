@@ -1,4 +1,7 @@
 export function getApiBaseUrl(): string {
+  if (typeof window !== "undefined" && window.location.hostname.includes("onrender.com")) {
+    return "/api";
+  }
   return process.env.NEXT_PUBLIC_API_URL || "http://localhost:4000";
 }
 
@@ -16,7 +19,7 @@ export class ApiError extends Error {
   }
 }
 
-export function createRequestOptions(init: RequestInit = {}): RequestInit {
+export function createRequestOptions(init: RequestInit & { timeoutMs?: number } = {}): RequestInit {
   const headers: Record<string, string> = {
     Accept: "application/json",
     ...((init.headers as Record<string, string>) || {}),
@@ -24,10 +27,16 @@ export function createRequestOptions(init: RequestInit = {}): RequestInit {
   if (init.body) {
     headers["Content-Type"] = "application/json";
   }
+  const signal =
+    init.signal ??
+    (typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function"
+      ? AbortSignal.timeout(init.timeoutMs ?? 30000)
+      : undefined);
   return {
     ...init,
     credentials: "include",
     headers,
+    ...(signal ? { signal } : {}),
   };
 }
 
