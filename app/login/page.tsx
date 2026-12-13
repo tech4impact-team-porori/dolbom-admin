@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 
+import { ApiError } from "@/lib/api/client";
 import { loginAdmin } from "@/lib/auth/session";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -24,17 +25,7 @@ export default function LoginPage() {
       await loginAdmin(email, password);
       router.push("/");
     } catch (err: unknown) {
-      console.error("[LoginPage] Login error:", err);
-      const apiErr = err as { status?: number; code?: string; message?: string; name?: string };
-      if (apiErr.name === "TimeoutError" || apiErr.code === "NETWORK_ERROR") {
-        setError("서버 응답 시간이 초과되었습니다. Render 무료 서버가 절전 모드에서 기동 중일 수 있으니 약 30초 후 다시 시도해 주세요.");
-      } else if (apiErr.status === 401 || apiErr.code === "INVALID_CREDENTIALS") {
-        setError("이메일 또는 비밀번호가 올바르지 않습니다.");
-      } else if (apiErr.status === 403 || apiErr.code === "FORBIDDEN") {
-        setError("관리자 권한이 있는 계정만 로그인할 수 있습니다.");
-      } else {
-        setError(apiErr.message || "로그인 중 오류가 발생했습니다.");
-      }
+      setError(err instanceof ApiError ? err.message : "로그인하지 못했습니다. 잠시 후 다시 시도해 주세요.");
     } finally {
       setSubmitting(false);
     }
@@ -56,7 +47,7 @@ export default function LoginPage() {
         <CardContent>
           <form onSubmit={handleSubmit} className="space-y-4">
             {error && (
-              <div className="rounded-lg bg-red-50 p-3 text-sm text-red-700 border border-red-200">
+              <div role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-700 border border-red-200">
                 {error}
               </div>
             )}
@@ -98,7 +89,7 @@ export default function LoginPage() {
               disabled={submitting}
               className="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-medium py-2 mt-2"
             >
-              {submitting ? "로그인 중... (서버 기동 대기)" : "로그인"}
+              {submitting ? "로그인 중..." : "로그인"}
             </Button>
           </form>
         </CardContent>

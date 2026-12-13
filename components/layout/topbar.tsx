@@ -7,14 +7,13 @@ export function Topbar() {
   const { user, logout } = useAuth();
 
   return (
-    <header className="flex h-14 shrink-0 items-center justify-between border-b border-gray-200 bg-white px-6">
-      <div className="flex items-center gap-2">
-        <h1 className="text-sm font-semibold text-gray-700">청도군 돌봄 매니저 양성사업</h1>
-      </div>
-      <div className="flex items-center gap-3">
+    <header className="flex h-14 items-center justify-between gap-3 border-b border-gray-200 bg-white px-4 sm:px-6">
+      <span className="shrink-0 text-lg font-bold text-emerald-600 lg:hidden">다로리</span>
+      <span className="hidden text-sm font-semibold text-gray-700 lg:block">청도군 돌봄 매니저 양성사업</span>
+      <div className="flex min-w-0 items-center gap-3">
         {user ? (
           <>
-            <span className="text-sm text-gray-600">
+            <span className="truncate text-sm text-gray-600">
               <strong className="text-gray-900">{user.name}</strong> 님 (관리자)
             </span>
             <Button
@@ -35,4 +34,3 @@ export function Topbar() {
     </header>
   );
 }
-

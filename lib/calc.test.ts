@@ -644,6 +644,12 @@ describe('regionFillIntensity', () => {
 // ═════════════════════════════════════════════════════════════
 
 describe('formatWon / formatRate', () => {
+  it('미설정 값과 실제 0원을 구분한다', () => {
+    expect(formatWon(null)).toBe('미설정')
+    expect(formatWon(0)).toBe('₩0')
+    expect(formatRate(null)).not.toBe(formatRate(0))
+  })
+
   it('₩ 기호와 천 단위 구분자를 붙인다', () => {
     expect(formatWon(20000000)).toBe('₩20,000,000')
   })

@@ -3,6 +3,8 @@
 import React, { createContext, useContext, useEffect, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 
+import { Button } from "@/components/ui/button";
+import { ADMIN_SESSION_ENDED, ApiError } from "../api/client";
 import { AdminUser, logoutAdmin, requireAdminSession } from "./session";
 
 interface AuthContextValue {
@@ -20,80 +22,67 @@ const AuthContext = createContext<AuthContextValue>({
 });
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
+  if (usePathname() === "/login") return children;
+  return <AdminSession>{children}</AdminSession>;
+}
+
+function AdminSession({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<AdminUser | null>(null);
-  const [loading, setLoading] = useState(true);
-  const pathname = usePathname();
+  const [checkError, setCheckError] = useState<string | null>(null);
   const router = useRouter();
 
-  const isLoginPage = pathname === "/login";
+  const endSession = React.useCallback(() => {
+    setUser(null);
+    router.replace("/login");
+  }, [router]);
 
-  const refreshSession = React.useCallback(async () => {
-    try {
-      const session = await requireAdminSession();
-      setUser(session.user);
-    } catch {
-      setUser(null);
-      if (!isLoginPage) {
-        router.push("/login");
-      }
-    } finally {
-      setLoading(false);
-    }
-  }, [isLoginPage, router]);
+  const refreshSession = React.useCallback((signal?: AbortSignal) =>
+    requireAdminSession().then(
+      session => { if (!signal?.aborted) setUser(session.user); },
+      (error: unknown) => {
+        if (signal?.aborted) return;
+        if (error instanceof ApiError && (error.status === 401 || error.status === 403)) {
+          endSession();
+          return;
+        }
+        setUser(null);
+        setCheckError(error instanceof ApiError ? error.message : "로그인 상태를 확인하지 못했습니다.");
+      },
+    ), [endSession]);
 
   useEffect(() => {
-    let mounted = true;
-    const fallbackTimeout = setTimeout(() => {
-      if (mounted && loading) {
-        console.warn("[AuthContext] Initial session check timed out, unblocking UI");
-        setUser(null);
-        setLoading(false);
-        if (!isLoginPage) {
-          router.push("/login");
-        }
-      }
-    }, 8000);
-
-    const check = async () => {
-      try {
-        const session = await requireAdminSession();
-        if (mounted) setUser(session.user);
-      } catch (err) {
-        console.warn("[AuthContext] Session check resolved as unauthenticated:", err);
-        if (mounted) {
-          setUser(null);
-          if (!isLoginPage) {
-            router.push("/login");
-          }
-        }
-      } finally {
-        if (mounted) setLoading(false);
-        clearTimeout(fallbackTimeout);
-      }
-    };
-    check();
+    const controller = new AbortController();
+    window.addEventListener(ADMIN_SESSION_ENDED, endSession);
+    void refreshSession(controller.signal);
     return () => {
-      mounted = false;
-      clearTimeout(fallbackTimeout);
+      controller.abort();
+      window.removeEventListener(ADMIN_SESSION_ENDED, endSession);
     };
-  }, [isLoginPage, router]);
-
+  }, [endSession, refreshSession]);
 
   const handleLogout = async () => {
     try {
       await logoutAdmin();
     } finally {
-      setUser(null);
-      router.push("/login");
+      endSession();
     }
   };
 
-  if (loading && !isLoginPage) {
+  if (!user) {
     return (
       <div className="flex h-screen w-screen items-center justify-center bg-gray-50">
-        <div className="text-center">
-          <div className="inline-block h-8 w-8 animate-spin rounded-full border-4 border-emerald-600 border-r-transparent"></div>
-          <p className="mt-3 text-sm text-gray-500">인증 상태를 확인하고 있습니다...</p>
+        <div className="p-4 text-center text-sm text-gray-600">
+          {checkError ? (
+            <>
+              <p role="alert" className="mb-3">{checkError}</p>
+              <Button onClick={() => { setCheckError(null); void refreshSession(); }}>다시 시도</Button>
+            </>
+          ) : (
+            <>
+              <div className="inline-block h-8 w-8 animate-spin rounded-full border-4 border-emerald-600 border-r-transparent"></div>
+              <p role="status" className="mt-3">로그인 상태를 확인하고 있습니다...</p>
+            </>
+          )}
         </div>
       </div>
     );
@@ -103,7 +92,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     <AuthContext.Provider
       value={{
         user,
-        loading,
+        loading: false,
         logout: handleLogout,
         refreshSession,
       }}

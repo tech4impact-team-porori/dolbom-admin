@@ -227,17 +227,17 @@ describe("Real API Integration & Admin Workflows", () => {
       expect(recList[0]!.age).toBe(10);
       expect(recList[0]!.managerId).toBe(createdHelper.id);
 
-      // 5. Help request creation
-      const createdReq = await apiFetch<{ id: string }>(`/admin/recipients/${recId}/requests`, {
-        method: "POST",
-        body: JSON.stringify({
-          careType: "PICKUP",
-          requestedFor: "2026-08-20T08:30:00Z",
-          exactTimeRequired: true,
-          notes: "정문 앞 픽업",
-        }),
-      });
+      // 5. Phone intake through the deployed adapter, including a retried receipt.
+      const booking = {
+        careType: "PICKUP" as const,
+        localTime: "2026-08-20T17:30",
+        exactTimeRequired: true,
+        notes: "정문 앞 픽업",
+      };
+      const key = crypto.randomUUID();
+      const createdReq = await realDataSource.phone!.record(recId, booking, key);
       expect(createdReq.id).toBeTruthy();
+      expect((await realDataSource.phone!.record(recId, booking, key)).id).toBe(createdReq.id);
 
       const reqList = await realDataSource.listRequests({});
       expect(reqList).toHaveLength(1);
@@ -283,6 +283,17 @@ describe("Real API Integration & Admin Workflows", () => {
       expect(dashboard.childCount).toBe(1);
       expect(dashboard.elderCount).toBe(0);
       expect(dashboard.activeManagerCount).toBe(1);
+
+      // Recover an archived, unassigned recipient without creating a second record.
+      const spare = await realDataSource.createRecipient({
+        name: "보관 예시", type: "ELDERLY", region: "금천면", addressDetail: "",
+      });
+      await realDataSource.deleteRecipient(spare);
+      expect(await realDataSource.listRecipients({ region: "금천면" })).toEqual([]);
+      const archived = await realDataSource.listRecipients({ region: "금천면", includeArchived: true });
+      expect(archived).toMatchObject([{ id: spare, deletedAt: expect.any(String) }]);
+      await realDataSource.restoreRecipient!(spare);
+      expect(await realDataSource.listRecipients({ region: "금천면" })).toMatchObject([{ id: spare }]);
     } finally {
       globalThis.fetch = originalFetch;
     }

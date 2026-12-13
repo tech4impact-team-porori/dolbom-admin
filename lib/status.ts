@@ -58,7 +58,7 @@ export const REQUEST_STATUS = {
 
 // ─────────────────────────────────────────────────────────────
 // 활동일지 상태
-// 🟨 관리자 계약 대기. 계약서 14장에서 "활동일지·검토"는 범위 제외
+// 화면에서는 검토 대기를 PENDING으로 표시합니다. 작성 중인 일지는 검토 대상이 아닙니다.
 // ─────────────────────────────────────────────────────────────
 export const LOG_STATUS = {
   /** 🟨 검토 대기 */
@@ -67,6 +67,13 @@ export const LOG_STATUS = {
   APPROVED: 'APPROVED',
   /** 🟨 반려 — 사유 필수 */
   REJECTED: 'REJECTED',
+} as const
+
+export const API_LOG_STATUS = {
+  DRAFT: 'DRAFT',
+  PENDING_REVIEW: 'PENDING_REVIEW',
+  APPROVED: LOG_STATUS.APPROVED,
+  REJECTED: LOG_STATUS.REJECTED,
 } as const
 
 // ─────────────────────────────────────────────────────────────
@@ -91,6 +98,15 @@ export const SETTLEMENT_STATUS = {
   CALCULATED: 'CALCULATED',
   /** 🟨 승인됨 — 이때 매니저 출금 가능 잔액에 적립 */
   APPROVED: 'APPROVED',
+  PAID: 'PAID',
+  CANCELLED: 'CANCELLED',
+} as const
+
+export const API_SETTLEMENT_STATUS = {
+  PENDING: 'PENDING',
+  APPROVED: SETTLEMENT_STATUS.APPROVED,
+  PAID: SETTLEMENT_STATUS.PAID,
+  CANCELLED: SETTLEMENT_STATUS.CANCELLED,
 } as const
 
 // ─────────────────────────────────────────────────────────────
@@ -112,20 +128,37 @@ export const REQUEST_TYPE = {
   COMPANIONSHIP: 'COMPANIONSHIP',   // 동행
   HOME_HELP: 'HOME_HELP',           // 집안일 도움
   MEAL_SUPPORT: 'MEAL_SUPPORT',     // 식사 지원
+  PICKUP: 'PICKUP',
+  GENERAL: 'GENERAL',
+  COMMUNITY: 'COMMUNITY',
+  EMERGENCY: 'EMERGENCY',
   OTHER: 'OTHER',                   // 기타
 } as const
 
+// 기존 요청은 원래 유형으로 표시하고 신규 접수에는 이 여섯 가지만 사용합니다.
+export const BOOKING_TYPES = [
+  REQUEST_TYPE.HOSPITAL_RIDE, REQUEST_TYPE.COMPANIONSHIP, REQUEST_TYPE.HOME_HELP,
+  REQUEST_TYPE.MEAL_SUPPORT, REQUEST_TYPE.PICKUP, REQUEST_TYPE.OTHER,
+] as const
+
 // ─────────────────────────────────────────────────────────────
 // 활동 유형 (일지에 기록)
-// 🟨 관리자 계약 대기. 3종인지 5종인지도 미확정
-//    계약서가 "기타"를 OTHER 로 쓰므로 ETC 대신 OTHER 로 통일
+// 활동 유형은 5종. API의 EMERGENCY만 화면의 URGENT로 변환합니다.
 // ─────────────────────────────────────────────────────────────
 export const ACTIVITY_TYPE = {
   GENERAL: 'GENERAL',     // 일반돌봄
-  PICKUP: 'PICKUP',       // 픽업          ← 3종설이면 제거
+  PICKUP: 'PICKUP',       // 픽업
   COMMUNITY: 'COMMUNITY', // 공동체돌봄
   URGENT: 'URGENT',       // 긴급돌봄
-  OTHER: 'OTHER',         // 기타          ← 3종설이면 제거
+  OTHER: 'OTHER',         // 기타
+} as const
+
+export const API_ACTIVITY_TYPE = {
+  GENERAL: ACTIVITY_TYPE.GENERAL,
+  PICKUP: ACTIVITY_TYPE.PICKUP,
+  COMMUNITY: ACTIVITY_TYPE.COMMUNITY,
+  EMERGENCY: 'EMERGENCY',
+  OTHER: ACTIVITY_TYPE.OTHER,
 } as const
 
 // ─────────────────────────────────────────────────────────────
@@ -151,6 +184,9 @@ type ValueOf<T> = T[keyof T]
 export type ManagerStatus = ValueOf<typeof MANAGER_STATUS>
 export type RequestStatus = ValueOf<typeof REQUEST_STATUS>
 export type LogStatus = ValueOf<typeof LOG_STATUS>
+export type ApiLogStatus = ValueOf<typeof API_LOG_STATUS>
+export type ApiSettlementStatus = ValueOf<typeof API_SETTLEMENT_STATUS>
+export type ApiActivityType = ValueOf<typeof API_ACTIVITY_TYPE>
 export type PayoutStatus = ValueOf<typeof PAYOUT_STATUS>
 export type SettlementStatus = ValueOf<typeof SETTLEMENT_STATUS>
 export type RecipientType = ValueOf<typeof RECIPIENT_TYPE>
@@ -204,6 +240,8 @@ export const PAYOUT_STATUS_META: Record<PayoutStatus, StatusMeta> = {
 export const SETTLEMENT_STATUS_META: Record<SettlementStatus, StatusMeta> = {
   [SETTLEMENT_STATUS.CALCULATED]: { label: '산정', tone: 'wait' },
   [SETTLEMENT_STATUS.APPROVED]: { label: '승인', tone: 'done' },
+  [SETTLEMENT_STATUS.PAID]: { label: '지급 완료', tone: 'done' },
+  [SETTLEMENT_STATUS.CANCELLED]: { label: '승인 취소', tone: 'stop' },
 }
 
 export const RECIPIENT_TYPE_META: Record<RecipientType, StatusMeta> = {
@@ -217,6 +255,10 @@ export const REQUEST_TYPE_LABEL: Record<RequestType, string> = {
   [REQUEST_TYPE.COMPANIONSHIP]: '동행',
   [REQUEST_TYPE.HOME_HELP]: '집안일 도움',
   [REQUEST_TYPE.MEAL_SUPPORT]: '식사 지원',
+  [REQUEST_TYPE.PICKUP]: '등하원 픽업',
+  [REQUEST_TYPE.GENERAL]: '일반 돌봄',
+  [REQUEST_TYPE.COMMUNITY]: '공동체 돌봄',
+  [REQUEST_TYPE.EMERGENCY]: '긴급 돌봄',
   [REQUEST_TYPE.OTHER]: '기타',
 }
 

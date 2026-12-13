@@ -1,15 +1,15 @@
 import { apiFetch } from "../api/client";
+import { calcSettlementAmount, STALE_HOURS } from "../calc";
 import type {
   ActivityLogCard,
-  ActivityType,
   CareRequestRow,
   DashboardData,
   LogFilter,
-  LogStatus,
   Manager,
   ManagerFilter,
   ManagerWithStats,
   ManagerStatus,
+  PaymentSummary,
   PayoutRow,
   Recipient,
   RecipientFilter,
@@ -21,8 +21,14 @@ import type {
   Settings,
   YearMonth,
 } from "../types";
-import type { PayoutStatus } from "../status";
+import {
+  ACTIVITY_TYPE, API_ACTIVITY_TYPE, API_LOG_STATUS, API_SETTLEMENT_STATUS,
+  LOG_STATUS, MANAGER_STATUS, PAYOUT_STATUS, REQUEST_STATUS, SETTLEMENT_STATUS,
+  type ApiActivityType, type ApiLogStatus, type ApiSettlementStatus, type PayoutStatus, type RequestType,
+} from "../status";
 import type { DataSource } from "./index";
+import { allPages } from "./pages";
+import { phoneIntake } from "./phone";
 
 
 interface ApiBudgetDashboard {
@@ -94,26 +100,24 @@ interface ApiRecipientsDashboard {
 
 interface ApiActivityLogItem {
   id: string;
-  requestId?: string;
-  helperId: string;
+  requestId: string;
   helper: { id: string; name: string };
-  recipientId: string;
-  recipient: { id: string; name: string; type: "CHILD" | "ELDERLY"; region: string };
+  recipient: { id: string; name: string; type: ActivityLogCard["recipientType"]; region: Region };
   activityDate: string;
   startTime: string;
   endTime: string;
-  activityType: "GENERAL" | "PICKUP" | "COMMUNITY" | "EMERGENCY" | "OTHER";
-  place?: string;
-  participantCount?: number;
+  activityType: ApiActivityType;
+  locationText: string | null;
+  participantCount: number | null;
   content: string;
-  note?: string | null;
+  notes: string | null;
   gpsStart?: { lat: number; lng: number; at: string } | null;
   gpsEnd?: { lat: number; lng: number; at: string } | null;
-  gpsDistance?: number | null;
+  gpsDistanceMeters?: number | null;
   isManual: boolean;
-  status: "DRAFT" | "PENDING_REVIEW" | "APPROVED" | "REJECTED";
-  rejectionReason?: string | null;
-  reviewedByUserId?: string | null;
+  status: ApiLogStatus;
+  reviewNote: string | null;
+  submittedAt: string | null;
   reviewedAt?: string | null;
   photos?: { id: string; url: string }[];
   createdAt: string;
@@ -121,7 +125,7 @@ interface ApiActivityLogItem {
 
 interface ApiRequestItem {
   id: string;
-  careType: "HOSPITAL_RIDE" | "COMPANIONSHIP" | "HOME_HELP" | "MEAL_SUPPORT" | "OTHER";
+  careType: RequestType;
   requestedFor: string;
   exactTimeRequired: boolean;
   status: "REQUESTED" | "PROPOSED" | "CONFIRMED" | "COMPLETED" | "CANCELLED";
@@ -156,7 +160,8 @@ interface ApiRecipientItem {
   type: "CHILD" | "ELDERLY";
   age?: number | null;
   region: string;
-  address: string;
+  address: string | null;
+  account?: { isLinked: boolean; userId?: string };
   phone?: string | null;
   careNeeds?: string | null;
   isArchived: boolean;
@@ -173,7 +178,7 @@ interface ApiSettlementItem {
   activityCount: number;
   unitPrice: number;
   amount: number;
-  status: "PENDING" | "APPROVED" | "PAID" | "CANCELLED";
+  status: ApiSettlementStatus;
   reviewedByUserId?: string | null;
   approvedAt?: string | null;
   createdAt: string;
@@ -182,7 +187,6 @@ interface ApiSettlementItem {
 
 interface ApiWithdrawalItem {
   id: string;
-  helperId: string;
   helper: { id: string; name: string };
   amount: number;
   status: "REQUESTED" | "PAID" | "REJECTED";
@@ -206,42 +210,73 @@ function daysBetween(fromIso: string, toIso: string): number {
   return Math.floor(diffMs / (1000 * 60 * 60 * 24));
 }
 
+// Existing cards display the calendar and clock substrings of an ISO value.
+function seoulTime(iso: string) {
+  return new Date(Date.parse(iso) + 9 * 3_600_000).toISOString().replace("Z", "+09:00");
+}
+
+function mapPaymentSummary(data: ApiBudgetDashboard, approvedCount: number): PaymentSummary {
+  const { overall, monthly, activityUnitPrice } = data;
+  return {
+    budget: {
+      totalBudget: overall.totalBudget,
+      paidTotal: overall.paidWithdrawalAmount,
+      approvedUnpaid: overall.approvedUnpaidSettlementAmount,
+      pendingEstimate: data.estimatedMonthlyActivityCost,
+      usageRate: overall.usageRate,
+      remaining: overall.remainingBudget,
+      averagePerActivity: overall.averageActivityPayment,
+      possibleActivities: overall.estimatedRemainingActivityCount,
+    },
+    monthlyBudget: {
+      yearMonth: data.month,
+      assigned: monthly.monthlyBudget,
+      approved: monthly.approvedSettlementAmount,
+      calculating: monthly.pendingSettlementAmount,
+      remaining: monthly.remainingBudget,
+      estimated: activityUnitPrice === null ? null : calcSettlementAmount(approvedCount, activityUnitPrice),
+    },
+  };
+}
+
+export async function getPaymentSummary(yearMonth: YearMonth): Promise<PaymentSummary> {
+  const [budget, recipients] = await Promise.all([
+    apiFetch<ApiBudgetDashboard>(`/admin/dashboard/budget?month=${yearMonth}`),
+    apiFetch<ApiRecipientsDashboard>(`/admin/dashboard/recipients?month=${yearMonth}`),
+  ]);
+  return mapPaymentSummary(budget, recipients.monthlyActivity.approved);
+}
+
 export const realDataSource: DataSource = {
+  phone: phoneIntake,
   async getDashboard(yearMonth: YearMonth): Promise<DashboardData> {
     const [
       budgetRes,
       helpersRes,
       recipientsRes,
       pendingLogsRes,
-      requestsRes,
-      allHelpersRes,
-      unassignedRecipientsRes,
-      withdrawalsRes,
+      requestedRequests,
+      helpers,
+      unassignedRecipients,
+      requestedWithdrawals,
     ] = await Promise.all([
       apiFetch<ApiBudgetDashboard>(`/admin/dashboard/budget?month=${yearMonth}`),
       apiFetch<ApiHelpersDashboard>(`/admin/dashboard/helpers?month=${yearMonth}`),
       apiFetch<ApiRecipientsDashboard>(`/admin/dashboard/recipients?month=${yearMonth}`),
-      apiFetch<{ items: ApiActivityLogItem[] }>(`/admin/activity-logs?status=PENDING_REVIEW&limit=50`),
-      apiFetch<{ items: ApiRequestItem[] }>(`/admin/requests?status=REQUESTED&limit=50`),
-      apiFetch<{ items: ApiHelperItem[] }>(`/admin/helpers?limit=50`),
-      apiFetch<{ items: ApiRecipientItem[] }>(`/admin/recipients?unassignedOnly=true&limit=50`),
-      apiFetch<{ items: ApiWithdrawalItem[] }>(`/admin/withdrawals?status=REQUESTED&limit=50`),
-
+      allPages<ApiActivityLogItem>("/admin/activity-logs", new URLSearchParams({ status: API_LOG_STATUS.PENDING_REVIEW })),
+      allPages<ApiRequestItem>("/admin/requests", new URLSearchParams({ status: REQUEST_STATUS.REQUESTED })),
+      allPages<ApiHelperItem>("/admin/helpers", new URLSearchParams()),
+      allPages<ApiRecipientItem>("/admin/recipients", new URLSearchParams({ unassignedOnly: "true" })),
+      allPages<ApiWithdrawalItem>("/admin/withdrawals", new URLSearchParams({ status: PAYOUT_STATUS.REQUESTED })),
     ]);
 
     const nowIso = new Date().toISOString();
-    const pendingLogs = pendingLogsRes?.items || [];
-    const requestedWithdrawals = withdrawalsRes?.items || [];
-    const requestedRequests = requestsRes?.items || [];
-    const helpers = allHelpersRes?.items || [];
-    const unassignedRecipients = unassignedRecipientsRes?.items || [];
+    const pendingLogs = pendingLogsRes.filter(l => l.status === API_LOG_STATUS.PENDING_REVIEW);
 
     let oldestLogDays = 0;
     if (pendingLogs.length > 0) {
-      const sortedLogs = [...pendingLogs].sort(
-        (a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime(),
-      );
-      oldestLogDays = daysBetween(sortedLogs[0].createdAt, nowIso);
+      const submitted = pendingLogs.map(l => l.submittedAt ?? l.createdAt);
+      oldestLogDays = daysBetween(submitted.sort()[0], nowIso);
     }
 
     let oldestPayoutDays = 0;
@@ -258,11 +293,11 @@ export const realDataSource: DataSource = {
     }
 
     const staleReqs = requestedRequests.filter(
-      (r) => (new Date(nowIso).getTime() - new Date(r.createdAt).getTime()) / (1000 * 60 * 60) >= 24,
+      (r) => (Date.parse(nowIso) - Date.parse(r.createdAt)) / 3_600_000 >= STALE_HOURS,
     );
 
-    const appliedCount = helpers.filter((h) => h.status === "APPLIED").length;
-    const educatedCount = helpers.filter((h) => h.status === "EDUCATED").length;
+    const appliedCount = helpers.filter((h) => h.status === MANAGER_STATUS.APPLIED).length;
+    const educatedCount = helpers.filter((h) => h.status === MANAGER_STATUS.EDUCATED).length;
 
     const unassignedMap = new Map<Region, number>();
     for (const r of unassignedRecipients) {
@@ -287,7 +322,7 @@ export const realDataSource: DataSource = {
     const managerPayments = (helpersRes?.helperPayments || []).map((p) => ({
       managerId: p.id,
       managerName: p.name,
-      isRetired: p.status === "INACTIVE",
+      isRetired: p.status === MANAGER_STATUS.INACTIVE,
       monthlyLogCount: p.monthlyActivityCount ?? 0,
       approvedTotal: p.approvedSettlementAmount ?? 0,
       paidTotal: p.paidWithdrawalAmount ?? 0,
@@ -296,30 +331,13 @@ export const realDataSource: DataSource = {
 
     return {
       pendingLogCount: pendingLogs.length,
-      budget: {
-        totalBudget: budgetRes.overall.totalBudget || 0,
-        paidTotal: budgetRes.overall.paidWithdrawalAmount || 0,
-        approvedUnpaid: budgetRes.overall.approvedUnpaidSettlementAmount || 0,
-        pendingEstimate: budgetRes.overall.pendingSettlementAmount || 0,
-        usageRate: budgetRes.overall.usageRate || 0,
-        remaining: budgetRes.overall.remainingBudget || 0,
-        averagePerActivity: budgetRes.overall.averageActivityPayment || 0,
-        possibleActivities: budgetRes.overall.estimatedRemainingActivityCount || 0,
-      },
-      monthlyBudget: {
-        yearMonth,
-        assigned: budgetRes.monthly.monthlyBudget || 0,
-        approved: budgetRes.monthly.approvedSettlementAmount || 0,
-        calculating: budgetRes.monthly.pendingSettlementAmount || 0,
-        remaining: budgetRes.monthly.remainingBudget || 0,
-        estimated: (budgetRes.monthly.approvedSettlementAmount || 0) + (budgetRes.monthly.pendingSettlementAmount || 0),
-      },
+      ...mapPaymentSummary(budgetRes, recipientsRes.monthlyActivity.approved),
       activeManagerCount: helpersRes.activeHelperCount,
       managerPayments,
       recipientCount: recipientsRes.recipientCounts?.total ?? 0,
       elderCount: recipientsRes.recipientCounts?.elderly ?? 0,
       childCount: recipientsRes.recipientCounts?.child ?? 0,
-      monthlyLogTotal: recipientsRes.monthlyActivity?.total ?? 0,
+      monthlyLogTotal: recipientsRes.monthlyActivity.approved,
       trend: (recipientsRes.activityTrend || []).map((t) => ({
         yearMonth: t.month,
         submitted: t.submittedCount,
@@ -335,7 +353,7 @@ export const realDataSource: DataSource = {
         pendingManagerCount: appliedCount + educatedCount,
         unassignedRecipientCount: unassignedRecipients.length,
         shortageRegions: shortageRegs,
-        needsBudgetSetup: (budgetRes.monthly.monthlyBudget || 0) === 0,
+        needsBudgetSetup: !budgetRes.monthly.monthlyBudget,
         unpaidManagerCount: managerPayments.filter((p) => p.balance > 0).length,
         oldestRequestedPayoutDays: oldestPayoutDays,
         appliedManagerCount: appliedCount,
@@ -364,47 +382,40 @@ export const realDataSource: DataSource = {
     const params = new URLSearchParams();
     if (filter.yearMonth) params.set("month", filter.yearMonth);
     if (filter.status) {
-      const statusMap: Record<string, string> = {
-        PENDING: "PENDING_REVIEW",
-        APPROVED: "APPROVED",
-        REJECTED: "REJECTED",
-      };
-      params.set("status", statusMap[filter.status] || filter.status);
+      params.set("status", filter.status === LOG_STATUS.PENDING ? API_LOG_STATUS.PENDING_REVIEW : filter.status);
     }
     if (filter.managerId) params.set("helperId", filter.managerId);
-    params.set("limit", "50");
-
-    const res = await apiFetch<{ items: ApiActivityLogItem[] }>(`/admin/activity-logs?${params.toString()}`);
-    return (res?.items || []).map((l) => ({
+    const logs = await allPages<ApiActivityLogItem>("/admin/activity-logs", params);
+    return logs.flatMap((l): ActivityLogCard[] => {
+      if (l.status === API_LOG_STATUS.DRAFT) return [];
+      return [{
       id: l.id,
       requestId: l.requestId,
-      managerId: l.helperId,
-      managerName: l.helper?.name || "알 수 없음",
-      recipientId: l.recipientId,
-      recipientName: l.recipient?.name || "알 수 없음",
-      recipientType: l.recipient?.type || "ELDERLY",
-      region: (l.recipient?.region || "청도읍") as Region,
-      activityDate: l.activityDate,
-      startedAt: l.startTime,
-      endedAt: l.endTime,
-      activityType: (l.activityType === "EMERGENCY" ? "URGENT" : l.activityType) as ActivityType,
-      place: l.place || "",
-
-      participantCount: l.participantCount || 1,
+      managerId: l.helper.id,
+      managerName: l.helper.name,
+      recipientId: l.recipient.id,
+      recipientName: l.recipient.name,
+      recipientType: l.recipient.type,
+      region: l.recipient.region,
+      activityDate: l.activityDate.slice(0, 10),
+      startedAt: seoulTime(l.startTime),
+      endedAt: seoulTime(l.endTime),
+      activityType: l.activityType === API_ACTIVITY_TYPE.EMERGENCY ? ACTIVITY_TYPE.URGENT : l.activityType,
+      place: l.locationText || "-",
+      participantCount: l.participantCount ?? 1,
       content: l.content,
-      note: l.note || undefined,
-      gpsStart: l.gpsStart ? { lat: l.gpsStart.lat, lng: l.gpsStart.lng, at: l.gpsStart.at } : undefined,
-      gpsEnd: l.gpsEnd ? { lat: l.gpsEnd.lat, lng: l.gpsEnd.lng, at: l.gpsEnd.at } : undefined,
-      gpsDistance: l.gpsDistance ?? undefined,
-      isManual: l.isManual ?? false,
-      status: (l.status === "APPROVED" ? "APPROVED" : l.status === "REJECTED" ? "REJECTED" : "PENDING") as LogStatus,
-      rejectReason: l.rejectionReason || undefined,
-
-      reviewedBy: l.reviewedByUserId || undefined,
+      note: l.notes || undefined,
+      gpsStart: l.gpsStart ?? undefined,
+      gpsEnd: l.gpsEnd ?? undefined,
+      gpsDistance: l.gpsDistanceMeters ?? undefined,
+      isManual: l.isManual,
+      status: l.status === API_LOG_STATUS.PENDING_REVIEW ? LOG_STATUS.PENDING : l.status,
+      rejectReason: l.reviewNote || undefined,
       reviewedAt: l.reviewedAt || undefined,
       photos: l.photos || [],
       createdAt: l.createdAt,
-    }));
+      }];
+    });
   },
 
   async approveLog(id: string): Promise<void> {
@@ -426,9 +437,8 @@ export const realDataSource: DataSource = {
   },
 
   async listSettlements(yearMonth: YearMonth): Promise<SettlementRow[]> {
-    const res = await apiFetch<{ items: ApiSettlementItem[] }>(`/admin/settlements?month=${yearMonth}&limit=50`);
-
-    return (res?.items || []).map((s) => ({
+    const settlements = await allPages<ApiSettlementItem>("/admin/settlements", new URLSearchParams({ month: yearMonth }));
+    return settlements.map((s) => ({
       id: s.id,
       managerId: s.helper.id,
       managerName: s.helper.name || "알 수 없음",
@@ -436,10 +446,8 @@ export const realDataSource: DataSource = {
       logCount: s.activityCount,
       unitPrice: s.unitPrice,
       amount: s.amount,
-      status: s.status === "PENDING" ? "CALCULATED" : "APPROVED",
+      status: s.status === API_SETTLEMENT_STATUS.PENDING ? SETTLEMENT_STATUS.CALCULATED : s.status,
       approvedBy: s.reviewedByUserId || undefined,
-
-
       approvedAt: s.approvedAt || undefined,
       createdAt: s.createdAt,
     }));
@@ -456,19 +464,17 @@ export const realDataSource: DataSource = {
   async listPayouts(status?: PayoutStatus): Promise<PayoutRow[]> {
     const params = new URLSearchParams();
     if (status) params.set("status", status);
-    params.set("limit", "50");
-
-    const res = await apiFetch<{ items: ApiWithdrawalItem[] }>(`/admin/withdrawals?${params.toString()}`);
-    return (res?.items || []).map((w) => ({
+    const withdrawals = await allPages<ApiWithdrawalItem>("/admin/withdrawals", params);
+    return withdrawals.map((w) => ({
       id: w.id,
-      managerId: w.helperId,
+      managerId: w.helper.id,
       managerName: w.helper?.name || "알 수 없음",
       amount: w.amount,
       status: w.status,
       rejectReason: w.rejectionReason || undefined,
       processedBy: w.reviewedByUserId || undefined,
       processedAt: (w.paidAt || w.rejectedAt) || undefined,
-      createdAt: w.requestedAt || w.createdAt,
+      createdAt: seoulTime(w.requestedAt ?? w.createdAt),
     }));
   },
 
@@ -488,10 +494,8 @@ export const realDataSource: DataSource = {
     if (filter.status) params.set("status", filter.status);
     if (filter.region) params.set("region", filter.region);
     if (filter.keyword) params.set("search", filter.keyword);
-    params.set("limit", "50");
-
-    const res = await apiFetch<{ items: ApiHelperItem[] }>(`/admin/helpers?${params.toString()}`);
-    return (res?.items || []).map((h) => ({
+    const helpers = await allPages<ApiHelperItem>("/admin/helpers", params);
+    return helpers.map((h) => ({
       id: h.id,
       name: h.name,
       email: h.email || "",
@@ -570,19 +574,20 @@ export const realDataSource: DataSource = {
   async listRecipients(filter: RecipientFilter): Promise<RecipientWithManager[]> {
     const params = new URLSearchParams();
     if (filter.type) params.set("type", filter.type);
+    if (filter.managerId) params.set("helperId", filter.managerId);
     if (filter.region) params.set("region", filter.region);
     if (filter.unassignedOnly) params.set("unassignedOnly", "true");
+    if (filter.includeArchived) params.set("includeArchived", "true");
     if (filter.keyword) params.set("search", filter.keyword);
-    params.set("limit", "50");
-
-    const res = await apiFetch<{ items: ApiRecipientItem[] }>(`/admin/recipients?${params.toString()}`);
-    return (res?.items || []).map((r) => ({
+    const recipients = await allPages<ApiRecipientItem>("/admin/recipients", params);
+    return recipients.map((r) => ({
       id: r.id,
       name: r.name,
       type: r.type,
       age: r.age ?? undefined,
       region: r.region as Region,
-      addressDetail: r.address,
+      addressDetail: r.address ?? "",
+      contactId: r.account?.isLinked ? r.account.userId : undefined,
       phone: r.phone || undefined,
       careNeeds: r.careNeeds || undefined,
       managerId: r.assignedHelper?.id || undefined,
@@ -606,7 +611,7 @@ export const realDataSource: DataSource = {
         type: input.type,
         age: input.age,
         region: input.region,
-        address: input.addressDetail,
+        address: input.addressDetail.trim() || null,
         phone: input.phone,
         careNeeds: input.careNeeds,
       }),
@@ -622,13 +627,13 @@ export const realDataSource: DataSource = {
     return res.id;
   },
 
-  async updateRecipient(id: string, patch: Partial<Recipient>): Promise<void> {
+  async updateRecipient(id: string, patch: Partial<Recipient>, previousManagerId: string | undefined): Promise<void> {
     const payload: Record<string, unknown> = {};
     if (patch.name !== undefined) payload.name = patch.name;
     if (patch.type !== undefined) payload.type = patch.type;
     if (patch.age !== undefined) payload.age = patch.age;
     if (patch.region !== undefined) payload.region = patch.region;
-    if (patch.addressDetail !== undefined) payload.address = patch.addressDetail;
+    if (patch.addressDetail !== undefined) payload.address = patch.addressDetail.trim() || null;
     if (patch.phone !== undefined) payload.phone = patch.phone;
     if (patch.careNeeds !== undefined) payload.careNeeds = patch.careNeeds;
 
@@ -639,24 +644,13 @@ export const realDataSource: DataSource = {
       });
     }
 
-    if (patch.managerId !== undefined) {
-      const current = await apiFetch<ApiRecipientItem>(`/admin/recipients/${id}`);
-      const currentHelperId = current.assignedHelper?.id;
-
-      if (patch.managerId !== currentHelperId) {
-        if (currentHelperId) {
-          await apiFetch(`/admin/recipients/${id}/unassign-helper`, {
-            method: "POST",
-            body: JSON.stringify({}),
-          });
-        }
-        if (patch.managerId) {
-          await apiFetch(`/admin/recipients/${id}/assign-helper`, {
-            method: "POST",
-            body: JSON.stringify({ helperId: patch.managerId }),
-          });
-        }
-      }
+    // Use the assignment shown when the form opened, not a new snapshot at save time.
+    if (Object.hasOwn(patch, "managerId") && patch.managerId !== previousManagerId) {
+      const action = patch.managerId ? "assign-helper" : "unassign-helper";
+      await apiFetch(`/admin/recipients/${id}/${action}`, {
+        method: "POST",
+        body: JSON.stringify({ helperId: patch.managerId, previousHelperId: previousManagerId }),
+      });
     }
   },
 
@@ -664,14 +658,16 @@ export const realDataSource: DataSource = {
     await apiFetch(`/admin/recipients/${id}/archive`, { method: "POST" });
   },
 
+  async restoreRecipient(id: string): Promise<void> {
+    await apiFetch(`/admin/recipients/${id}/restore`, { method: "POST" });
+  },
+
   async listRequests(filter: RequestFilter): Promise<CareRequestRow[]> {
     const params = new URLSearchParams();
     if (filter.status) params.set("status", filter.status);
     if (filter.keyword) params.set("search", filter.keyword);
-    params.set("limit", "50");
-
-    const res = await apiFetch<{ items: ApiRequestItem[] }>(`/admin/requests?${params.toString()}`);
-    return (res?.items || []).map((req) => ({
+    const requests = await allPages<ApiRequestItem>("/admin/requests", params);
+    return requests.map((req) => ({
       id: req.id,
       recipientId: req.recipient?.id || "",
       recipientName: req.recipient?.name || "알 수 없음",
@@ -679,7 +675,7 @@ export const realDataSource: DataSource = {
       managerName: req.helper?.name || undefined,
       region: (req.recipient?.region || "청도읍") as Region,
       requestType: req.careType,
-      desiredAt: req.requestedFor,
+      desiredAt: seoulTime(req.requestedFor),
       isTimeFixed: req.exactTimeRequired ?? false,
       status: req.status,
       createdAt: req.createdAt,
