@@ -287,7 +287,7 @@ function LogCard({
                 // eslint-disable-next-line @next/next/no-img-element
                 <img
                   key={p.id}
-                  src={p.url}
+                  src={p.url.startsWith("/requests/") ? `/api${p.url}` : p.url}
                   alt="활동 사진"
                   className="size-10 rounded-md object-cover"
                 />

@@ -467,3 +467,22 @@ export interface DateRange {
   from: ISODate
   to: ISODate
 }
+
+/** 일정 변경 요청 (관리자 읽기 전용). 백엔드 ScheduleChange 계약 그대로 */
+export interface ScheduleChangeRow {
+  id: string
+  scheduleId: string
+  requestId: string | null
+  kind: "OCCURRENCE" | "SERIES"
+  status: "PENDING" | "APPROVED" | "REJECTED"
+  reason: string
+  date: string | null
+  time: string | null
+  location: string | null
+  notes: string | null
+  weekdays: number[]
+  careType: string | null
+  requestedByName: string | null
+  createdAt: string
+  decidedAt: string | null
+}

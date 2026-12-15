@@ -8,6 +8,7 @@ import { cn } from "@/lib/utils"
 const NAV_ITEMS = [
   { href: "/", label: "대시보드" },
   { href: "/requests", label: "요청 현황" },
+  { href: "/admin/schedule-changes", label: "일정 변경 요청" },
   { href: "/review", label: "일지 검토" },
   { href: "/recipients", label: "대상자 관리" },
   { href: "/managers", label: "매니저 관리" },

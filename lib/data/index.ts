@@ -17,6 +17,7 @@
 import type {
   ActivityLogCard,
   CareRequestRow,
+  ScheduleChangeRow,
   DashboardData,
   LogFilter,
   Manager,
@@ -96,7 +97,18 @@ export interface DataSource {
   updateSettings(patch: Partial<Settings>): Promise<void>
 }
 
-export const db: DataSource & { getPaymentSummary: typeof getPaymentSummary } =
+// ── 일정 변경 요청 (admin-schedule-changes) ───────────────
+/** 읽기 전용. 승인·거절은 당사자(요청자·매니저)만 할 수 있습니다 */
+export interface ProductDataSource extends DataSource {
+  listScheduleChanges(): Promise<ScheduleChangeRow[]>
+}
+
+export const db: ProductDataSource & { getPaymentSummary: typeof getPaymentSummary } =
   process.env.NEXT_PUBLIC_USE_REAL_API === 'true'
     ? { ...realDataSource, getPaymentSummary }
-    : { ...mockDataSource, getPaymentSummary: mockDataSource.getDashboard }
+    : {
+        ...mockDataSource,
+        // 목데이터에는 일정 변경 요청이 없다 — 화면 개발용 빈 목록만 여기서 붙인다
+        listScheduleChanges: async () => [],
+        getPaymentSummary: mockDataSource.getDashboard,
+      }

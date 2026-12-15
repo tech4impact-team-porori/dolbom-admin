@@ -290,3 +290,20 @@ export type Region = (typeof CHEONGDO_REGIONS)[number]
 
 /** 🟦 매니저 활동 가능 지역 최대 개수 (기획서 A-2) */
 export const MAX_ACTIVITY_REGIONS = 10
+
+// ═════════════════════════════════════════════════════════════
+// 일정 변경 요청 상태 (admin-schedule-changes, 읽기 전용)
+// ═════════════════════════════════════════════════════════════
+export const CHANGE_STATUS = {
+  PENDING: 'PENDING',
+  APPROVED: 'APPROVED',
+  REJECTED: 'REJECTED',
+} as const
+
+export type ChangeStatus = (typeof CHANGE_STATUS)[keyof typeof CHANGE_STATUS]
+
+export const CHANGE_STATUS_META: Record<ChangeStatus, { label: string; tone: 'wait' | 'done' | 'stop' }> = {
+  [CHANGE_STATUS.PENDING]: { label: '검토 대기', tone: 'wait' },
+  [CHANGE_STATUS.APPROVED]: { label: '승인', tone: 'done' },
+  [CHANGE_STATUS.REJECTED]: { label: '거절', tone: 'stop' },
+}

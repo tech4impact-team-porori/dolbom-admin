@@ -3,6 +3,7 @@ import { calcSettlementAmount, STALE_HOURS } from "../calc";
 import type {
   ActivityLogCard,
   CareRequestRow,
+  ScheduleChangeRow,
   DashboardData,
   LogFilter,
   Manager,
@@ -26,7 +27,7 @@ import {
   LOG_STATUS, MANAGER_STATUS, PAYOUT_STATUS, REQUEST_STATUS, SETTLEMENT_STATUS,
   type ApiActivityType, type ApiLogStatus, type ApiSettlementStatus, type PayoutStatus, type RequestType,
 } from "../status";
-import type { DataSource } from "./index";
+import type { ProductDataSource } from "./index";
 import { allPages } from "./pages";
 import { phoneIntake } from "./phone";
 
@@ -247,7 +248,11 @@ export async function getPaymentSummary(yearMonth: YearMonth): Promise<PaymentSu
   return mapPaymentSummary(budget, recipients.monthlyActivity.approved);
 }
 
-export const realDataSource: DataSource = {
+export const realDataSource: ProductDataSource = {
+  async listScheduleChanges() {
+    const data = await apiFetch<{ items: ScheduleChangeRow[] }>("/admin/schedule-changes");
+    return data.items;
+  },
   phone: phoneIntake,
   async getDashboard(yearMonth: YearMonth): Promise<DashboardData> {
     const [
