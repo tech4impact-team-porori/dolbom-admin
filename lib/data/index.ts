@@ -17,6 +17,7 @@
 import type {
   ActivityLogCard,
   CareRequestRow,
+  ScheduleChangeRow,
   DashboardData,
   LogFilter,
   Manager,
@@ -34,8 +35,14 @@ import type {
   YearMonth,
 } from '../types'
 import type { PayoutStatus } from '../status'
+import { mockDataSource } from './mock'
+import type { phoneIntake } from './phone'
+import { getPaymentSummary, realDataSource } from './real'
 
 export interface DataSource {
+  /** 전화 접수와 계정 연결은 실제 API 모드에서만 제공합니다. */
+  phone?: typeof phoneIntake
+
   // ── 대시보드 (admin-dashboard-*) ──────────────────────────
   /**
    * 3탭 전체 데이터를 한 번에.
@@ -77,9 +84,10 @@ export interface DataSource {
   // ── 대상자 관리 (admin-recipients) ────────────────────────
   listRecipients(filter: RecipientFilter): Promise<RecipientWithManager[]>
   createRecipient(input: Omit<Recipient, 'id' | 'createdAt'>): Promise<string>
-  updateRecipient(id: string, patch: Partial<Recipient>): Promise<void>
+  updateRecipient(id: string, patch: Partial<Recipient>, previousManagerId: string | undefined): Promise<void>
   /** 🟦 실제 삭제가 아니라 deletedAt 표시 */
   deleteRecipient(id: string): Promise<void>
+  restoreRecipient?(id: string): Promise<void>
 
   // ── 요청 현황 (admin-requests) ────────────────────────────
   listRequests(filter: RequestFilter): Promise<CareRequestRow[]>
@@ -89,17 +97,18 @@ export interface DataSource {
   updateSettings(patch: Partial<Settings>): Promise<void>
 }
 
-/**
- * 실제 사용처.
- * 나중: real.ts 가 생기면 환경변수로 전환합니다.
- *
- *   import { realDataSource } from './real'
- *   export const db: DataSource =
- *     process.env.NEXT_PUBLIC_USE_REAL_DB === 'true' ? realDataSource : mockDataSource
- */
-import { mockDataSource } from './mock'
-import { realDataSource } from './real'
+// ── 일정 변경 요청 (admin-schedule-changes) ───────────────
+/** 읽기 전용. 승인·거절은 당사자(요청자·매니저)만 할 수 있습니다 */
+export interface ProductDataSource extends DataSource {
+  listScheduleChanges(): Promise<ScheduleChangeRow[]>
+}
 
-export const db: DataSource =
-  process.env.NEXT_PUBLIC_USE_REAL_API === 'true' ? realDataSource : mockDataSource
-
+export const db: ProductDataSource & { getPaymentSummary: typeof getPaymentSummary } =
+  process.env.NEXT_PUBLIC_USE_REAL_API === 'true'
+    ? { ...realDataSource, getPaymentSummary }
+    : {
+        ...mockDataSource,
+        // 목데이터에는 일정 변경 요청이 없다 — 화면 개발용 빈 목록만 여기서 붙인다
+        listScheduleChanges: async () => [],
+        getPaymentSummary: mockDataSource.getDashboard,
+      }

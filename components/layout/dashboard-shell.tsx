@@ -14,12 +14,10 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
   }
 
   return (
-    <div className="flex h-full w-full">
+    <div className="grid h-full w-full grid-cols-1 grid-rows-[auto_auto_minmax(0,1fr)] lg:grid-cols-[14rem_minmax(0,1fr)] lg:grid-rows-[auto_minmax(0,1fr)]">
+      <Topbar />
       <Sidebar />
-      <div className="flex flex-1 flex-col overflow-hidden">
-        <Topbar />
-        <main className="flex-1 overflow-y-auto p-6">{children}</main>
-      </div>
+      <main className="overflow-y-auto p-4 sm:p-6">{children}</main>
     </div>
   );
 }

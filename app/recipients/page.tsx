@@ -40,6 +40,8 @@ import type {
   RecipientWithManager,
   Region,
 } from "@/lib/types"
+import { cn } from "@/lib/utils"
+import { PhoneIntake } from "./phone-intake"
 
 const ALL = "all"
 const UNASSIGNED = "unassigned"
@@ -72,6 +74,7 @@ export default function RecipientsPage() {
   const [managerFilter, setManagerFilter] = useState<string>(ALL)
   const [typeFilter, setTypeFilter] = useState<string>(ALL)
   const [unassignedOnly, setUnassignedOnly] = useState(false)
+  const [includeArchived, setIncludeArchived] = useState(false)
 
   const [recipients, setRecipients] = useState<RecipientWithManager[] | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -88,8 +91,9 @@ export default function RecipientsPage() {
   const [formError, setFormError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
 
-  const [deleteTarget, setDeleteTarget] = useState<RecipientWithManager | null>(null)
-  const [deleting, setDeleting] = useState(false)
+  const [archiveTarget, setArchiveTarget] = useState<RecipientWithManager | null>(null)
+  const [archiving, setArchiving] = useState(false)
+  const [caller, setCaller] = useState<RecipientWithManager | null>(null)
 
   function fetchRecipients() {
     setError(null)
@@ -100,6 +104,7 @@ export default function RecipientsPage() {
       managerId: managerFilter === ALL ? undefined : managerFilter,
       type: typeFilter === ALL ? undefined : (typeFilter as RecipientType),
       unassignedOnly: unassignedOnly || undefined,
+      includeArchived,
     })
       .then(setRecipients)
       .catch((err: unknown) =>
@@ -115,7 +120,7 @@ export default function RecipientsPage() {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- 필터 변경 시 목록 재조회
     fetchRecipients()
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [regionFilter, managerFilter, typeFilter, unassignedOnly])
+  }, [regionFilter, managerFilter, typeFilter, unassignedOnly, includeArchived])
 
   const activeManagers = useMemo(
     () => allManagers.filter((m) => m.status === MANAGER_STATUS.ACTIVE),
@@ -212,7 +217,7 @@ export default function RecipientsPage() {
       if (formMode === "create") {
         await db.createRecipient(patch)
       } else if (formTarget) {
-        await db.updateRecipient(formTarget.id, patch)
+        await db.updateRecipient(formTarget.id, patch, formTarget.managerId)
       }
       setFormOpen(false)
       fetchRecipients()
@@ -223,17 +228,21 @@ export default function RecipientsPage() {
     }
   }
 
-  async function handleDeleteConfirm() {
-    if (!deleteTarget) return
-    setDeleting(true)
+  async function handleArchiveConfirm() {
+    if (!archiveTarget || archiving) return
+    setArchiving(true)
     try {
-      await db.deleteRecipient(deleteTarget.id)
-      setDeleteTarget(null)
+      if (archiveTarget.deletedAt) {
+        await db.restoreRecipient?.(archiveTarget.id)
+      } else {
+        await db.deleteRecipient(archiveTarget.id)
+      }
       fetchRecipients()
     } catch (err) {
-      setError(err instanceof Error ? err.message : "삭제하지 못했습니다")
+      setError(err instanceof Error ? err.message : "대상자 정보를 변경하지 못했습니다.")
     } finally {
-      setDeleting(false)
+      setArchiveTarget(null)
+      setArchiving(false)
     }
   }
 
@@ -299,6 +308,16 @@ export default function RecipientsPage() {
         >
           미배정만 보기
         </Button>
+        {db.restoreRecipient && (
+          <label className="flex items-center gap-2 text-sm">
+            <input
+              type="checkbox"
+              checked={includeArchived}
+              onChange={event => setIncludeArchived(event.target.checked)}
+            />
+            보관 대상자 포함
+          </label>
+        )}
         <Button variant="outline" size="sm" onClick={fetchRecipients}>
           검색
         </Button>
@@ -330,9 +349,9 @@ export default function RecipientsPage() {
 
       {!error && recipients !== null && recipients.length > 0 && (
         <Card>
-          <CardContent>
-            <Table>
-              <TableHeader>
+          <CardContent className="@container">
+            <Table className="@max-3xl:block">
+              <TableHeader className="@max-3xl:sr-only">
                 <TableRow>
                   <TableHead>이름</TableHead>
                   <TableHead>유형</TableHead>
@@ -343,13 +362,16 @@ export default function RecipientsPage() {
                   <TableHead className="text-right">관리</TableHead>
                 </TableRow>
               </TableHeader>
-              <TableBody>
+              <TableBody className="@max-3xl:block">
                 {recipients.map((r) => (
-                  <TableRow key={r.id} className={r.deletedAt ? "opacity-60" : undefined}>
-                    <TableCell>
+                  <TableRow key={r.id} className={cn(
+                    "@max-3xl:flex @max-3xl:flex-wrap @max-3xl:items-center @max-3xl:gap-2 @max-3xl:py-3 @max-3xl:first:pt-0 @max-3xl:last:pb-0 @max-3xl:[&>td]:p-0",
+                    r.deletedAt && "text-muted-foreground",
+                  )}>
+                    <TableCell className="@max-3xl:mr-auto @max-3xl:whitespace-normal @max-3xl:wrap-anywhere">
                       <div className="font-medium">
                         {r.name}
-                        {r.deletedAt && <span className="ml-1 text-xs text-muted-foreground">(삭제됨)</span>}
+                        {r.deletedAt && <span className="ml-1 text-xs">(보관됨)</span>}
                       </div>
                     </TableCell>
                     <TableCell>
@@ -363,9 +385,10 @@ export default function RecipientsPage() {
                         {r.region}
                       </Badge>
                     </TableCell>
-                    <TableCell>
+                    <TableCell className="@max-3xl:w-full">
+                      <span className="mr-2 text-muted-foreground @3xl:hidden">담당 매니저</span>
                       {r.manager ? (
-                        <Badge variant="outline" className="text-xs">
+                        <Badge variant="outline" className="text-xs whitespace-normal wrap-anywhere">
                           {r.manager.name}
                         </Badge>
                       ) : (
@@ -374,7 +397,7 @@ export default function RecipientsPage() {
                         </Badge>
                       )}
                     </TableCell>
-                    <TableCell className="max-w-40">
+                    <TableCell className="max-w-40 whitespace-normal wrap-anywhere @max-3xl:max-w-full">
                       {!r.careNeeds ? (
                         <span className="text-muted-foreground">-</span>
                       ) : revealedCareNeeds.has(r.id) ? (
@@ -395,7 +418,7 @@ export default function RecipientsPage() {
                         </button>
                       )}
                     </TableCell>
-                    <TableCell className="max-w-48">
+                    <TableCell className="max-w-48 whitespace-normal wrap-anywhere @max-3xl:max-w-full">
                       {revealedAddress.has(r.id) ? (
                         <button
                           type="button"
@@ -414,14 +437,23 @@ export default function RecipientsPage() {
                         </button>
                       )}
                     </TableCell>
-                    <TableCell className="text-right">
-                      <div className="flex justify-end gap-2">
-                        <Button variant="outline" size="sm" onClick={() => openEdit(r)}>
-                          수정
-                        </Button>
-                        <Button variant="outline" size="sm" onClick={() => setDeleteTarget(r)}>
-                          삭제
-                        </Button>
+                    <TableCell className="text-right @max-3xl:w-full">
+                      <div className="flex flex-wrap justify-end gap-2 @max-3xl:[&>button]:h-9 @max-3xl:[&>button]:flex-1">
+                        {db.phone && !r.deletedAt && (
+                          <Button variant="outline" size="sm" className="text-emerald-700" onClick={() => setCaller(r)}>
+                            전화 접수
+                          </Button>
+                        )}
+                        {!r.deletedAt && (
+                          <Button variant="outline" size="sm" onClick={() => openEdit(r)}>
+                            수정
+                          </Button>
+                        )}
+                        {(!r.deletedAt || db.restoreRecipient) && (
+                          <Button variant="outline" size="sm" onClick={() => setArchiveTarget(r)}>
+                            {r.deletedAt ? "복구" : "보관"}
+                          </Button>
+                        )}
                       </div>
                     </TableCell>
                   </TableRow>
@@ -430,6 +462,15 @@ export default function RecipientsPage() {
             </Table>
           </CardContent>
         </Card>
+      )}
+
+      {caller && db.phone && (
+        <PhoneIntake
+          recipient={caller}
+          phone={db.phone}
+          onClose={() => setCaller(null)}
+          onContactChange={fetchRecipients}
+        />
       )}
 
       <Dialog open={formOpen} onOpenChange={setFormOpen}>
@@ -545,14 +586,16 @@ export default function RecipientsPage() {
       </Dialog>
 
       <ConfirmDialog
-        open={deleteTarget !== null}
-        onOpenChange={(open) => !open && setDeleteTarget(null)}
-        title="대상자를 삭제할까요?"
-        description={deleteTarget ? `${deleteTarget.name}을(를) 목록에서 삭제합니다.` : ""}
-        confirmLabel="삭제"
-        destructive
-        submitting={deleting}
-        onConfirm={handleDeleteConfirm}
+        open={archiveTarget !== null}
+        onOpenChange={(open) => !open && !archiving && setArchiveTarget(null)}
+        title={archiveTarget?.deletedAt ? "대상자를 복구할까요?" : "대상자를 보관할까요?"}
+        description={archiveTarget?.deletedAt
+          ? `${archiveTarget.name}님의 기록이 다시 표시되고 새 요청을 접수할 수 있습니다.`
+          : `${archiveTarget?.name ?? ""}님을 기본 목록에서 숨깁니다. 기존 요청과 정산 기록은 유지됩니다.`}
+        confirmLabel={archiveTarget?.deletedAt ? "복구" : "보관"}
+        destructive={!archiveTarget?.deletedAt}
+        submitting={archiving}
+        onConfirm={handleArchiveConfirm}
       />
     </div>
   )

@@ -136,6 +136,7 @@ export interface Recipient {
 }
 
 export interface RecipientWithManager extends Recipient {
+  contactId?: string
   /** managerId 가 없으면 이것도 없음 */
   manager?: Pick<Manager, 'id' | 'name' | 'status'>
 }
@@ -300,37 +301,39 @@ export interface Settings {
  */
 export interface BudgetSummary {
   /** settings.totalBudget */
-  totalBudget: Won
+  totalBudget: Won | null
   /** 실제 지급된 출금 합계 (payouts: paid) */
   paidTotal: Won
   /** ⚠️ 승인됐지만 아직 안 나간 돈 — 화면에서 주황 강조 */
   approvedUnpaid: Won
   /** 검토 대기 일지 건수 × 단가 = 아직 확정 안 된 예상 금액 */
-  pendingEstimate: Won
+  pendingEstimate: Won | null
   /** 승인 정산 총액 ÷ 전체 예산 (0~1) */
-  usageRate: number
+  usageRate: number | null
   /** 전체 예산 − 승인 정산 총액 */
-  remaining: Won
+  remaining: Won | null
   /** 활동 평균 지급액 */
-  averagePerActivity: Won
+  averagePerActivity: Won | null
   /** 남은 예산 ÷ 단가 (내림) */
-  possibleActivities: number
+  possibleActivities: number | null
 }
 
 /** 🟦 이번 달 예산 현황 — 기획서 B-1 탭1 */
 export interface MonthlyBudgetSummary {
   yearMonth: YearMonth
   /** settings.monthlyBudget. 0이면 미설정 → 안내 노출 */
-  assigned: Won
+  assigned: Won | null
   /** 이번 달 승인 정산액 */
   approved: Won
   /** 이번 달 산정 중(미승인) 금액 */
   calculating: Won
   /** 배정 − 승인 */
-  remaining: Won
+  remaining: Won | null
   /** 이번 달 예상 활동비 KPI */
-  estimated: Won
+  estimated: Won | null
 }
+
+export type PaymentSummary = { budget: BudgetSummary; monthlyBudget: MonthlyBudgetSummary }
 
 /** 🟦 지역별 현황 — 지도 + 지역별 표 공용 (기획서 B-1 탭2·탭3) */
 export interface RegionStat {
@@ -447,6 +450,7 @@ export interface ManagerFilter {
 
 export interface RecipientFilter {
   keyword?: string
+  includeArchived?: boolean
   type?: RecipientType
   region?: Region
   /** 🟦 "미배정만 보기" — 기획서 B-4 */
@@ -462,4 +466,23 @@ export interface RequestFilter {
 export interface DateRange {
   from: ISODate
   to: ISODate
+}
+
+/** 일정 변경 요청 (관리자 읽기 전용). 백엔드 ScheduleChange 계약 그대로 */
+export interface ScheduleChangeRow {
+  id: string
+  scheduleId: string
+  requestId: string | null
+  kind: "OCCURRENCE" | "SERIES"
+  status: "PENDING" | "APPROVED" | "REJECTED"
+  reason: string
+  date: string | null
+  time: string | null
+  location: string | null
+  notes: string | null
+  weekdays: number[]
+  careType: string | null
+  requestedByName: string | null
+  createdAt: string
+  decidedAt: string | null
 }

@@ -24,14 +24,22 @@ describe("Admin API client & session", () => {
     });
   });
 
+  it("uses the error code even if the diagnostic suggests another action, and never displays unknown diagnostics", async () => {
+    const conflict = await parseApiError({
+      error: { code: "CONFLICT", message: "Activity unit price not configured" },
+    }, 409);
+    const unknown = await parseApiError({
+      error: { code: "UNKNOWN", reason: "NEW_REASON", message: "private diagnostic" },
+    }, 422);
+    expect.soft(conflict.message).not.toContain("단가");
+    expect(unknown.message).not.toContain("private diagnostic");
+    expect(unknown.message).toMatch(/[가-힣]/);
+  });
+
   it("rejects non-admin sessions with 403 error", async () => {
-    const mockFetcher = vi.fn().mockResolvedValue({
-      ok: true,
-      status: 200,
-      json: async () => ({
-        user: { id: "u-1", email: "user@example.com", name: "일반유저", role: "REQUESTER" },
-      }),
-    });
+    const mockFetcher = vi.fn().mockResolvedValue(Response.json({
+      user: { id: "u-1", email: "user@example.com", name: "일반유저", role: "REQUESTER" },
+    }));
 
     await expect(requireAdminSession(mockFetcher)).rejects.toMatchObject({
       status: 403,
@@ -39,27 +47,40 @@ describe("Admin API client & session", () => {
     });
   });
 
-  it("accepts admin session", async () => {
-    const mockFetcher = vi.fn().mockResolvedValue({
-      ok: true,
-      status: 200,
-      json: async () => ({
-        user: { id: "a-1", email: "admin@example.com", name: "관리자", role: "ADMIN" },
-      }),
+  it("does not pass a raw network diagnostic to the login screen", async () => {
+    const fetcher = vi.fn().mockRejectedValue(new TypeError("private network diagnostic"));
+    await expect(loginAdmin("admin@example.com", "test", fetcher)).rejects.toMatchObject({
+      code: "NETWORK_ERROR", message: expect.stringContaining("연결"),
     });
+  });
+
+  it("distinguishes a slow login from a lost connection without exposing the timeout diagnostic", async () => {
+    const fetcher = vi.fn().mockRejectedValue(new DOMException("private timeout diagnostic", "TimeoutError"));
+    await expect(loginAdmin("admin@example.com", "test", fetcher)).rejects.toMatchObject({
+      code: "TIMEOUT", message: expect.stringContaining("다시 시도"),
+    });
+  });
+
+  it("explains why an outstanding payout blocks a reversal", async () => {
+    const error = await parseApiError({
+      error: { code: "CONFLICT", reason: "SETTLEMENT_REVERSAL_WOULD_NEGATE_BALANCE" },
+    }, 409);
+    expect(error.message).toContain("출금");
+  });
+
+  it("accepts admin session", async () => {
+    const mockFetcher = vi.fn().mockResolvedValue(Response.json({
+      user: { id: "a-1", email: "admin@example.com", name: "관리자", role: "ADMIN" },
+    }));
 
     const session = await requireAdminSession(mockFetcher);
     expect(session.user.role).toBe("ADMIN");
   });
 
   it("logs in and verifies admin role", async () => {
-    const mockFetcher = vi.fn().mockResolvedValue({
-      ok: true,
-      status: 200,
-      json: async () => ({
-        user: { id: "a-1", email: "admin@example.com", name: "관리자", role: "ADMIN" },
-      }),
-    });
+    const mockFetcher = vi.fn().mockResolvedValue(Response.json({
+      user: { id: "a-1", email: "admin@example.com", name: "관리자", role: "ADMIN" },
+    }));
 
     const user = await loginAdmin("admin@example.com", "password", mockFetcher);
     expect(user.role).toBe("ADMIN");
